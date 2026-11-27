@@ -67,6 +67,7 @@ bool is_current_lyrics_update(unsigned generation);
 void update_lyrics(void *ctx);
 
 void cancel_synced_lyrics_listener();
+void reset_synced_scroll_state();
 
 struct parsed_lyrics get_lyrics_from_metadata(DB_playItem_t *track);
 

@@ -502,15 +502,9 @@ int message_handler(struct ddb_gtkui_widget_s*, uint32_t id, uintptr_t ctx, uint
 			break;
 		case DB_EV_SEEKED:
 			debug_out << "SEEKED\n";
-			// Re-sync/reload lyrics on seek while playing. Avoid refresh while
-			// paused to prevent brief jumps.
-			if (deadbeef->get_output() && deadbeef->get_output()->state() == 1) {
-				DB_playItem_t *track = deadbeef->streamer_get_playing_track_safe();
-				if (track) {
-					start_lyrics_update(track, true);
-					deadbeef->pl_item_unref(track);
-				}
-			}
+			// During FF/RW scrubbing, avoid full reloads that jump the view.
+			// Reset scroll state and let the synced listener resync once stable.
+			reset_synced_scroll_state();
 			break;
 		case DB_EV_PLAYLISTCHANGED:
 			// Delivered during startup (gtkui sends DB_EV_PLAYLISTCHANGED as

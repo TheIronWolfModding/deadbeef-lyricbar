@@ -31,11 +31,20 @@ using namespace std;
 std::atomic<bool> death_signal{false};
 std::atomic<unsigned> listener_generation{0};
 static std::atomic<unsigned> lyrics_update_generation{0};
+bool lyricstart     = false;
+bool syncedlyrics   = false;
+int previous_pad    = 0;
+std::atomic<bool> scrub_detected{false};
+struct timespec ts  = {0, 50000000};
 extern "C" void lyricbar_request_shutdown(void) {
 	death_signal.store(true);
 }
 void cancel_synced_lyrics_listener() {
 	++listener_generation;
+}
+void reset_synced_scroll_state() {
+	previous_pad = -1;
+	scrub_detected.store(true);
 }
 unsigned next_lyrics_update_generation() {
 	return ++lyrics_update_generation;
@@ -43,10 +52,6 @@ unsigned next_lyrics_update_generation() {
 bool is_current_lyrics_update(unsigned generation) {
 	return lyrics_update_generation.load() == generation;
 }
-bool lyricstart     = false;
-bool syncedlyrics   = false;
-int previous_pad    = 0;
-struct timespec ts  = {0, 50000000};
 static vector<int> linessizes;
 static std::mutex linessizes_mutex;
 void set_linessizes(vector<int> sizes) {
@@ -187,6 +192,7 @@ void write_synced( DB_playItem_t *it){
 	string present = "";
 	string future = "";
 	string padding = "";
+	bool scrub = scrub_detected.exchange(false);
 
 	// The per-line heights are produced on the GTK main thread; take a
 	// snapshot so the vector cannot be reallocated under us while we read it.
@@ -217,7 +223,7 @@ void write_synced( DB_playItem_t *it){
 	//Add padding variable at beginning of lyrics to show to make scroll with first lines.
 	if (!sizes.empty() && (size_t)(sizes[1]+1) < lrc.position.size()){
 	    pad = int((lrc.position[sizes[1]+1] - pos)/(lrc.position[sizes[1]+1])*sizes[0]);
-	    if (pad == previous_pad){
+	    if (!scrub && pad == previous_pad){
 	        return; //If to avoid write again when nothing has changed.
 	    }
 		padding.assign(std::max(0, pad), '\n');
@@ -225,7 +231,7 @@ void write_synced( DB_playItem_t *it){
 	        previous_pad = pad;	//Update only when is really something to pad to don't override next use of pad/previous_pad.
 	    }	
 	}
-
+	
 	//Add padding variable at beginning of lyrics to show to make scroll when removing a past line.
 	if (((!sizes.empty()) && (presentpos - sizes[1]) > 0) && (size_t)(presentpos+1) < lrc.position.size()){
 		minimuntopad = presentpos - sizes[1];
@@ -236,11 +242,14 @@ void write_synced( DB_playItem_t *it){
 		}
 		pad = int(((lrc.position[presentpos +1] - pos)/(lrc.position[presentpos+1]
 		     -lrc.position[presentpos]))*lineheight);
-	    if (pad == previous_pad){
+	    if (!scrub && pad == previous_pad){
 	        return; //"if" to avoid write again when nothing has changed.
 	    }
 		padding.assign(std::max(0, pad), '\n');
         previous_pad = pad;
+	}
+	else if (scrub) {
+		previous_pad = -1;
 	}
 
 	//Removing first past lyrics lines to make scroll.
@@ -254,6 +263,8 @@ void write_synced( DB_playItem_t *it){
 // Main loop to update lyrics on real time.
 void thread_listener(DB_playItem_t *track, unsigned generation) {
 	int not_playing_ms = 0;
+	float last_pos = deadbeef->streamer_get_playpos();
+	int scrub_cooldown_ms = 0;
 	while (!death_signal.load() &&
 		listener_generation.load() == generation) {
 		if (!is_playing(track)) {
@@ -278,6 +289,22 @@ void thread_listener(DB_playItem_t *track, unsigned generation) {
 			break;
 		}
 		if (deadbeef->get_output() && deadbeef->get_output()->state() == 2) {
+			continue;
+		}
+
+		float pos = deadbeef->streamer_get_playpos();
+		float delta = pos - last_pos;
+		if (delta < 0) delta = -delta;
+		// Large position jumps in a short interval indicate FF/RW/scrubbing.
+		// Pause syncing briefly to avoid rapid lyric jumping.
+		if (delta > 1.5f) {
+			scrub_cooldown_ms = 350;
+			last_pos = pos;
+			continue;
+		}
+		last_pos = pos;
+		if (scrub_cooldown_ms > 0) {
+			scrub_cooldown_ms -= 50;
 			continue;
 		}
 
