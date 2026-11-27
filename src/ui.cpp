@@ -502,8 +502,9 @@ int message_handler(struct ddb_gtkui_widget_s*, uint32_t id, uintptr_t ctx, uint
 			break;
 		case DB_EV_SEEKED:
 			debug_out << "SEEKED\n";
-			// Re-sync/reload lyrics on seek; force so same track refreshes.
-			{
+			// Re-sync/reload lyrics on seek while playing. Avoid refresh while
+			// paused to prevent brief jumps.
+			if (deadbeef->get_output() && deadbeef->get_output()->state() == 1) {
 				DB_playItem_t *track = deadbeef->streamer_get_playing_track_safe();
 				if (track) {
 					start_lyrics_update(track, true);
@@ -512,14 +513,17 @@ int message_handler(struct ddb_gtkui_widget_s*, uint32_t id, uintptr_t ctx, uint
 			}
 			break;
 		case DB_EV_PLAYLISTCHANGED:
-		case DB_EV_PLAYBACK_STATE_DID_CHANGE:
-			// These are delivered during startup (gtkui sends
-			// DB_EV_PLAYLISTCHANGED as soon as it starts accepting messages),
-			// which gives us a chance to pick up a track that is already
-			// playing. Also handles replay/restart cases where song events are
-			// missed or ambiguous.
-			check_playing_track(true);
+			// Delivered during startup (gtkui sends DB_EV_PLAYLISTCHANGED as
+			// soon as it starts accepting messages), so pick up a track that is
+			// already playing.
+			check_playing_track();
 			break;
+		case DB_EV_PLAYBACK_STATE_DID_CHANGE: {
+			// Avoid reloading lyrics on pause/resume; it can cause a brief jump.
+			// Replay/restart is handled by SONG*/SEEKED/SONGFINISHED logic.
+			(void)ctx;
+			break;
+		}
 	}
 
 	return 0;

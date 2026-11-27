@@ -267,11 +267,18 @@ void thread_listener(DB_playItem_t *track, unsigned generation) {
 			continue;
 		}
 		not_playing_ms = 0;
+		if (deadbeef->get_output() && deadbeef->get_output()->state() == 2) {
+			nanosleep(&ts, NULL);
+			continue;
+		}
 		nanosleep(&ts, NULL);
 
 		if (death_signal.load() ||
 			listener_generation.load() != generation) {
 			break;
+		}
+		if (deadbeef->get_output() && deadbeef->get_output()->state() == 2) {
+			continue;
 		}
 
 		write_synced(track);
