@@ -30,11 +30,18 @@ using namespace std;
 
 std::atomic<bool> death_signal{false};
 std::atomic<unsigned> listener_generation{0};
+static std::atomic<unsigned> lyrics_update_generation{0};
 extern "C" void lyricbar_request_shutdown(void) {
 	death_signal.store(true);
 }
 void cancel_synced_lyrics_listener() {
 	++listener_generation;
+}
+unsigned next_lyrics_update_generation() {
+	return ++lyrics_update_generation;
+}
+bool is_current_lyrics_update(unsigned generation) {
+	return lyrics_update_generation.load() == generation;
 }
 bool lyricstart     = false;
 bool syncedlyrics   = false;
@@ -246,9 +253,20 @@ void write_synced( DB_playItem_t *it){
 
 // Main loop to update lyrics on real time.
 void thread_listener(DB_playItem_t *track, unsigned generation) {
+	int not_playing_ms = 0;
 	while (!death_signal.load() &&
-		listener_generation.load() == generation &&
-		is_playing(track)) {
+		listener_generation.load() == generation) {
+		if (!is_playing(track)) {
+			// On replay/seek/startup there can be a brief gap before the
+			// streamer reports this track as playing. Wait a bit before giving up.
+			not_playing_ms += 50;
+			if (not_playing_ms > 2000) {
+				break;
+			}
+			nanosleep(&ts, NULL);
+			continue;
+		}
+		not_playing_ms = 0;
 		nanosleep(&ts, NULL);
 
 		if (death_signal.load() ||
@@ -299,6 +317,7 @@ void chopset_lyrics(DB_playItem_t *track, string lyrics){
 		request_sizelines(track, prelyrics);
 	}
 
+	previous_pad = 0;
 	deadbeef->pl_item_ref(it);
 	unsigned generation = ++listener_generation;
 	thread t1(thread_listener, it, generation);
@@ -939,10 +958,20 @@ void set_info(DB_playItem_t *track) {
 }
 
 //Main function:
-void update_lyrics(void *tr) {
+void update_lyrics(void *ctx_ptr) {
+	auto *ctx = static_cast<lyrics_update_ctx *>(ctx_ptr);
+	DB_playItem_t *track = ctx ? ctx->track : nullptr;
+	unsigned generation = ctx ? ctx->generation : 0;
+	if (!track) {
+		return;
+	}
+	auto stale = [generation, track]() {
+		return !is_current_lyrics_update(generation) || !is_playing(track) || death_signal.load();
+	};
+
 	set_linessizes({});
-	DB_playItem_t *track = static_cast<DB_playItem_t*>(tr);
 	struct parsed_lyrics meta_lyrics = get_lyrics_from_metadata(track);
+	if (stale()) return;
 	if (meta_lyrics.lyrics != "") {
 		if (meta_lyrics.sync == true) {
 			chopset_lyrics(track, meta_lyrics.lyrics);
@@ -966,6 +995,7 @@ void update_lyrics(void *tr) {
 
 	if (artist && title) {
 		struct parsed_lyrics cached_lyrics = get_lyrics_next_to_file(track);
+		if (stale()) return;
 
 		if (cached_lyrics.lyrics != "") {
 			if (cached_lyrics.sync == true) {
@@ -985,6 +1015,7 @@ void update_lyrics(void *tr) {
     if (deadbeef->conf_get_int("lyricbar.autosearch.enable", 1)){
     	struct parsed_lyrics lrclib_lyrics = {"",false};
     	lrclib_lyrics = lrclib(string(title), string(artist), "");
+    	if (stale()) return;
     	if (lrclib_lyrics.lyrics != "") {
     		if (lrclib_lyrics.sync){
     			chopset_lyrics(track, lrclib_lyrics.lyrics);
@@ -1005,6 +1036,7 @@ void update_lyrics(void *tr) {
 	    	return;
     	}
     }
+	if (stale()) return;
 //	If no lyrics founded in any site, show track info:
 	set_info(track);
 }

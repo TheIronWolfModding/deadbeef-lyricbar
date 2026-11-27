@@ -36,7 +36,7 @@ bool isValidHexaCode(string str) {
     return regex_match(str, hexaCode);
 }
 
-static void check_playing_track(void);
+static void check_playing_track(bool force = false);
 
 static void apply_lyrics(DB_playItem_t *track, string past, string present, string future, string padding, bool synced = false);
 
@@ -421,20 +421,23 @@ GtkWidget *construct_lyricbar() {
 
 // Thread body: load lyrics, then release the reference taken by
 // start_lyrics_update().
-static void lyrics_thread(void *tr) {
-	update_lyrics(tr);
-	deadbeef->pl_item_unref(static_cast<DB_playItem_t *>(tr));
+static void lyrics_thread(void *ctx_ptr) {
+	auto *ctx = static_cast<lyrics_update_ctx *>(ctx_ptr);
+	update_lyrics(ctx);
+	deadbeef->pl_item_unref(ctx->track);
+	delete ctx;
 }
 
 // Kick off lyrics loading for a track, unless it is the one already being
 // displayed. The track is referenced for the detached worker thread.
-static void start_lyrics_update(DB_playItem_t *track) {
-	if (!track || track == last || deadbeef->pl_get_item_duration(track) <= 0.0) {
+static void start_lyrics_update(DB_playItem_t *track, bool force = false) {
+	if (!track || (!force && track == last) || deadbeef->pl_get_item_duration(track) <= 0.0) {
 		return;
 	}
 	last = track;
 	deadbeef->pl_item_ref(track);
-	auto tid = deadbeef->thread_start(lyrics_thread, track);
+	auto *ctx = new lyrics_update_ctx{track, next_lyrics_update_generation()};
+	auto tid = deadbeef->thread_start(lyrics_thread, ctx);
 	deadbeef->thread_detach(tid);
 }
 
@@ -443,10 +446,10 @@ static void start_lyrics_update(DB_playItem_t *track) {
 // was launched with a file (double-click / "deadbeef <file>") -- because gtkui
 // only starts delivering events to widgets after its own initialization, by
 // which point DB_EV_SONGSTARTED has already been dropped.
-static void check_playing_track(void) {
+static void check_playing_track(bool force) {
 	DB_playItem_t *track = deadbeef->streamer_get_playing_track_safe();
 	if (track) {
-		start_lyrics_update(track);
+		start_lyrics_update(track, force);
 		deadbeef->pl_item_unref(track);
 	}
 }
@@ -482,7 +485,7 @@ int message_handler(struct ddb_gtkui_widget_s*, uint32_t id, uintptr_t ctx, uint
 		case DB_EV_PLUGINSLOADED:
 		case DB_EV_SONGSTARTED:
 			debug_out << "SONG STARTED\n";
-			start_lyrics_update(event->track);
+			start_lyrics_update(event->track, true);
 			break;
 		case DB_EV_SONGCHANGED:
 			// When deadbeef is launched with a file (double-click / "deadbeef
@@ -491,13 +494,31 @@ int message_handler(struct ddb_gtkui_widget_s*, uint32_t id, uintptr_t ctx, uint
 			debug_out << "SONG CHANGED\n";
 			check_playing_track();
 			break;
+		case DB_EV_SONGFINISHED:
+			debug_out << "SONG FINISHED\n";
+			if (event && event->track == last) {
+				last = nullptr;
+			}
+			break;
+		case DB_EV_SEEKED:
+			debug_out << "SEEKED\n";
+			// Re-sync/reload lyrics on seek; force so same track refreshes.
+			{
+				DB_playItem_t *track = deadbeef->streamer_get_playing_track_safe();
+				if (track) {
+					start_lyrics_update(track, true);
+					deadbeef->pl_item_unref(track);
+				}
+			}
+			break;
 		case DB_EV_PLAYLISTCHANGED:
 		case DB_EV_PLAYBACK_STATE_DID_CHANGE:
 			// These are delivered during startup (gtkui sends
 			// DB_EV_PLAYLISTCHANGED as soon as it starts accepting messages),
 			// which gives us a chance to pick up a track that is already
-			// playing.
-			check_playing_track();
+			// playing. Also handles replay/restart cases where song events are
+			// missed or ambiguous.
+			check_playing_track(true);
 			break;
 	}
 

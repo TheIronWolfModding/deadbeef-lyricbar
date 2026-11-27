@@ -56,7 +56,15 @@ string urlencode(const string &s);
 
 bool is_playing(DB_playItem_t *track);
 
-void update_lyrics(void *tr);
+struct lyrics_update_ctx {
+	DB_playItem_t *track;
+	unsigned generation;
+};
+
+unsigned next_lyrics_update_generation();
+bool is_current_lyrics_update(unsigned generation);
+
+void update_lyrics(void *ctx);
 
 void cancel_synced_lyrics_listener();
 

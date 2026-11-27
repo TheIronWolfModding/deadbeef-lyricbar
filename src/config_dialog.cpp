@@ -523,7 +523,12 @@ void on_Save_clicked (GtkButton *b, gpointer user_data) {
 		if (playing_track){
 			if (playing_track == track){
 				cancel_synced_lyrics_listener();
-				auto tid = deadbeef->thread_start(update_lyrics, track);
+				auto *ctx = new lyrics_update_ctx{track, next_lyrics_update_generation()};
+				auto tid = deadbeef->thread_start([](void *ctx_ptr){
+					auto *ctx = static_cast<lyrics_update_ctx *>(ctx_ptr);
+					update_lyrics(ctx);
+					delete ctx;
+				}, ctx);
 				deadbeef->thread_detach(tid);
 			}
 			else{
