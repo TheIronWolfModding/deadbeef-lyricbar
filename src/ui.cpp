@@ -1,7 +1,14 @@
 #include "ui.h"
 #include "debug.h"
 #include "gettext.h"
+#include "utils.h"
 #include <deadbeef/deadbeef.h>
+
+// Buffer line of the highlighted lyric line, refreshed by apply_lyrics() on
+// the main thread; remeasure_tick() walks up from it over live geometry to
+// publish how many past lines fit above the target.
+static int g_present_line = -1;
+static gboolean remeasure_tick(gpointer);
 
 #include <vector>
 #include <regex>
@@ -91,13 +98,21 @@ static vector<int> measure_sizes (void) {
 		temporaly = rectangle.get_y();
 	}
 
-	values[1] = std::max(0, (int)values.size()-3);
-
-	for (unsigned i = 2; i < values.size()-2; i++) {
-		sumatory += values[i];
-		if (sumatory > (values[0] - values[3] - values[4])) {
-			values[1] = i-2;
-			break;
+	values[1] = 0;
+	if (values.size() >= 7) {
+		// Anchor: how many lyric lines fit between the header (title, artist,
+		// blank line) and the vertical target. The old loop summed from
+		// values[2], which already contains the header heights, while also
+		// subtracting title/artist from the target -- the window came out a
+		// few lines too tall and left the highlight below its target even
+		// before any line wraps.
+		int header = values[3] + values[4] + values[5];
+		for (unsigned i = 6; i < values.size(); i++) {
+			if (sumatory + values[i] > values[0] - header) {
+				break;
+			}
+			sumatory += values[i];
+			values[1]++;
 		}
 	}
 
@@ -195,6 +210,11 @@ static void apply_lyrics(DB_playItem_t *track, string past, string present, stri
 		refBuffer->insert_with_tags(refBuffer->end(), padding, tagPadding);
 		refBuffer->insert_with_tags(refBuffer->end(),past, synced ? tagsPast : tagsNosyncline);
 		refBuffer->insert_with_tags(refBuffer->end(),present, tagsSyncline);
+		// The highlighted line is the second-to-last buffer line: present ends
+		// with a newline, which leaves an empty line after it (future comes
+		// next). Deriving it from the byte offset proved unreliable; counting
+		// lines right after the insert is exact.
+		g_present_line = present.empty() ? -1 : refBuffer->get_line_count() - 2;
 		refBuffer->insert_with_tags(refBuffer->end(),future, tagsNosyncline);
 	}
 	else{
@@ -352,6 +372,84 @@ Justification get_justification() {
 	tagPadding = {tagSmall};
 }
 
+// Heights are measured once per song, when the lyrics first appear, but GTK
+// only lays out the lines that are on screen at that moment: everything below
+// the fold fell back to the last measured height. With a large font scale the
+// later, longer lyric lines wrap onto two or three display lines and are
+// therefore under-measured; the scrolling handler keeps a fixed window of
+// lines above the highlight, so every wrapped line that enters the window
+// pushes the highlight further down -- it drifts off screen over a long song.
+// Instead of patching stale heights, walk up from the highlight over the live
+// geometry (those lines are on screen by construction) and publish how many
+// of them fit above the target; the scrolling handler keeps that window plus
+// one probe line, so the next line is measured before it joins the window.
+static gboolean remeasure_tick(gpointer) {
+	if (!lyricView || !lyricbar || !refBuffer) {
+		return G_SOURCE_REMOVE;
+	}
+	int pl = g_present_line;
+	if (pl < 3) {
+		return G_SOURCE_CONTINUE;
+	}
+	vector<int> sizes = get_linessizes();
+	if (sizes.size() < 7) {
+		return G_SOURCE_CONTINUE;
+	}
+	// Panel may have been resized since the initial measure.
+	sizes[0] = lyricbar->get_allocation().get_height() * deadbeef->conf_get_int("lyricbar.vpostion", 50) / 100;
+
+	// Live header heights: title, artist and blank line are always laid out.
+	Gdk::Rectangle r0, r1, r2, r3;
+	lyricView->get_iter_location(refBuffer->get_iter_at_line(0), r0);
+	lyricView->get_iter_location(refBuffer->get_iter_at_line(1), r1);
+	lyricView->get_iter_location(refBuffer->get_iter_at_line(2), r2);
+	lyricView->get_iter_location(refBuffer->get_iter_at_line(3), r3);
+	sizes[3] = r1.get_y() - r0.get_y();
+	sizes[4] = r2.get_y() - r1.get_y();
+	sizes[5] = r3.get_y() - r2.get_y();
+
+	int budget = sizes[0] - (sizes[3] + sizes[4] + sizes[5]);
+	int acc = 0;
+	int window = 0;
+	Gdk::Rectangle rp;
+	lyricView->get_iter_location(refBuffer->get_iter_at_line(pl), rp);
+	int prev_y = rp.get_y();
+	for (int k = pl - 1; k >= 3 && prev_y > 0; k--) {
+		Gdk::Rectangle rk;
+		lyricView->get_iter_location(refBuffer->get_iter_at_line(k), rk);
+		int ky = rk.get_y();
+		if (ky <= 0) {
+			break; // above the laid-out area
+		}
+		int h = prev_y - ky;
+		if (h <= 0 || acc + h > budget) {
+			break;
+		}
+		// Stop at the padding block (near-zero-height tagSmall lines) above the
+		// past lines: those are not lyric lines and would inflate the window
+		// without bound, pushing the highlight off screen on long songs.
+		Gtk::TextIter it = refBuffer->get_iter_at_line(k);
+		bool is_padding = !tagPadding.empty();
+		for (auto tag : it.get_tags()) {
+			if (tag == tagPadding[0]) {
+				is_padding = true;
+				break;
+			}
+		}
+		if (is_padding || h <= 4) {
+			break;
+		}
+		acc += h;
+		window++;
+		prev_y = ky;
+	}
+	if (window > 0) {
+		set_pub_window(window);
+	}
+	set_linessizes(sizes);
+	return G_SOURCE_CONTINUE;
+}
+
 extern "C"
 
 GtkWidget *construct_lyricbar() {
@@ -412,6 +510,9 @@ GtkWidget *construct_lyricbar() {
 	// SONGSTARTED event is never delivered to it.
 	signal_idle().connect_once([]{ check_playing_track(); });
 	signal_timeout().connect_once([]{ check_playing_track(); }, 1500);
+
+	// Keep the highlight centred while wrapped lines change the geometry.
+	g_timeout_add(1000, remeasure_tick, NULL);
 
 	return GTK_WIDGET(lyricbar->gobj());
 }

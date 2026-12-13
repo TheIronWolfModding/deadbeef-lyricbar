@@ -50,6 +50,13 @@ struct chopped{
 void set_linessizes(vector<int> sizes);
 vector<int> get_linessizes();
 
+// Number of lyric lines that fit between the header and the vertical target,
+// measured from live geometry on the main thread (see remeasure_tick in
+// ui.cpp); the scrolling handler keeps exactly this many lines above the
+// highlight, so wrapped lines no longer push it down over a long song.
+int get_pub_window();
+void set_pub_window(int n);
+
 string specialforplus(const char* text);
 
 string urlencode(const string &s);

@@ -35,6 +35,18 @@ bool lyricstart     = false;
 bool syncedlyrics   = false;
 int previous_pad    = 0;
 std::atomic<bool> scrub_detected{false};
+// Number of lyric lines that fit between the header and the vertical target,
+// measured from live geometry on the main thread (see remeasure_tick in
+// ui.cpp). The scrolling handler keeps this many lines plus one probe line
+// above the highlight, so wrapped lines are measured before they join the
+// window and the highlight cannot sink as the song progresses.
+static std::atomic<int> g_pub_window{0};
+int get_pub_window() {
+	return g_pub_window.load();
+}
+void set_pub_window(int n) {
+	g_pub_window.store(n);
+}
 struct timespec ts  = {0, 50000000};
 extern "C" void lyricbar_request_shutdown(void) {
 	death_signal.store(true);
@@ -220,6 +232,14 @@ void write_synced( DB_playItem_t *it){
 		}
 	}
 
+	// Window of past lines that fit above the highlight, as measured from the
+	// live geometry on the main thread (see remeasure_tick in ui.cpp).
+	int window = get_pub_window();
+	if (window <= 0 && !sizes.empty()) {
+		window = sizes[1];
+	}
+	minimuntopad = presentpos > window ? presentpos - window : 0;
+
 	//Add padding variable at beginning of lyrics to show to make scroll with first lines.
 	if (!sizes.empty() && (size_t)(sizes[1]+1) < lrc.position.size()){
 	    pad = int((lrc.position[sizes[1]+1] - pos)/(lrc.position[sizes[1]+1])*sizes[0]);
@@ -233,8 +253,7 @@ void write_synced( DB_playItem_t *it){
 	}
 	
 	//Add padding variable at beginning of lyrics to show to make scroll when removing a past line.
-	if (((!sizes.empty()) && (presentpos - sizes[1]) > 0) && (size_t)(presentpos+1) < lrc.position.size()){
-		minimuntopad = presentpos - sizes[1];
+	if ((!sizes.empty() && window > 0 && presentpos > window) && (size_t)(presentpos+1) < lrc.position.size()){
 		int lineheight = 0;
 		int idx = minimuntopad + 5;
 		if (idx >= 0 && idx < (int)sizes.size()) {
