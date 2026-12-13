@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 11:04-0800\n"
+"POT-Creation-Date: 2026-12-13 11:58-0800\n"
 "PO-Revision-Date: 2025-08-19 12:36+0200\n"
 "Last-Translator: AsVHEn <asvhen@gmail.com>\n"
 "Language-Team: Español \n"
@@ -188,11 +188,11 @@ msgstr "Letras sincronizadas"
 msgid "Edit"
 msgstr "Editar"
 
-#: src/ui.cpp:200 src/utils.cpp:1048
+#: src/ui.cpp:201 src/utils.cpp:1047
 msgid "Unknown Artist"
 msgstr "Artista desconocido"
 
-#: src/ui.cpp:201 src/utils.cpp:1049
+#: src/ui.cpp:202 src/utils.cpp:1048
 msgid "Unknown Title"
 msgstr "Título desconocido"
 
@@ -200,68 +200,68 @@ msgstr "Título desconocido"
 msgid "Error with lyrics file or metadata"
 msgstr "Error con el archivo de las letras o con metadata"
 
-#: src/utils.cpp:909
+#: src/utils.cpp:908
 msgid "Listened once"
 msgstr "Escuchado una vez"
 
-#: src/utils.cpp:913
+#: src/utils.cpp:912
 msgid "Listened "
 msgstr "Escuchado "
 
-#: src/utils.cpp:915
+#: src/utils.cpp:914
 msgid " times"
 msgstr " veces"
 
-#: src/utils.cpp:921
+#: src/utils.cpp:920
 msgid "For the first time "
 msgstr "Por primera vez el "
 
-#: src/utils.cpp:924 src/utils.cpp:938
+#: src/utils.cpp:923 src/utils.cpp:937
 msgid "at "
 msgstr "a las "
 
-#: src/utils.cpp:929
+#: src/utils.cpp:928
 msgid "Never listened before"
 msgstr "Nunca escuchado antes"
 
-#: src/utils.cpp:935
+#: src/utils.cpp:934
 msgid "For the last time the "
 msgstr "Por última vez el "
 
-#: src/utils.cpp:950
+#: src/utils.cpp:949
 #, fuzzy
 msgid "Unknown"
 msgstr "Título desconocido"
 
-#: src/utils.cpp:954
+#: src/utils.cpp:953
 msgid "There is one file in line"
 msgstr "Hay un archivo en cola"
 
-#: src/utils.cpp:958
+#: src/utils.cpp:957
 msgid "There are "
 msgstr "Hay "
 
-#: src/utils.cpp:960
+#: src/utils.cpp:959
 msgid " files in line"
 msgstr " archivos en cola"
 
-#: src/utils.cpp:965
+#: src/utils.cpp:964
 msgid "Publisher: "
 msgstr "Editado por: "
 
-#: src/utils.cpp:980
+#: src/utils.cpp:979
 msgid "Released date: "
 msgstr "Fecha de publicación: "
 
-#: src/utils.cpp:986
+#: src/utils.cpp:985
 msgid "Genre: "
 msgstr "Género: "
 
-#: src/utils.cpp:992
+#: src/utils.cpp:991
 msgid "Creators:"
 msgstr "Creado por:"
 
-#: src/utils.cpp:1069
+#: src/utils.cpp:1068
 msgid "Loading..."
 msgstr "Cargando..."
 

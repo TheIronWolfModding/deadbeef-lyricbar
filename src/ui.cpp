@@ -8,6 +8,7 @@
 // the main thread; remeasure_tick() walks up from it over live geometry to
 // publish how many past lines fit above the target.
 static int g_present_line = -1;
+static int g_presentpos_pub = -1;
 static gboolean remeasure_tick(gpointer);
 
 #include <vector>
@@ -45,7 +46,7 @@ bool isValidHexaCode(string str) {
 
 static void check_playing_track(bool force = false);
 
-static void apply_lyrics(DB_playItem_t *track, string past, string present, string future, string padding, bool synced = false);
+static void apply_lyrics(DB_playItem_t *track, string past, string present, string future, string padding, bool synced = false, int presentpos = -1);
 
 // Runs fn on the GTK main thread. GTK3 is not thread-safe and glibmm's
 // signal_idle() must not be called from other threads either, so worker
@@ -188,7 +189,7 @@ void request_sizelines(DB_playItem_t *track, string lyrics) {
 }
 
 // Fills the lyrics text buffer. Must run on the GTK main thread.
-static void apply_lyrics(DB_playItem_t *track, string past, string present, string future, string padding, bool synced) {
+static void apply_lyrics(DB_playItem_t *track, string past, string present, string future, string padding, bool synced, int presentpos) {
 	if (!refBuffer) {
 		return;
 	}
@@ -215,6 +216,7 @@ static void apply_lyrics(DB_playItem_t *track, string past, string present, stri
 		// next). Deriving it from the byte offset proved unreliable; counting
 		// lines right after the insert is exact.
 		g_present_line = present.empty() ? -1 : refBuffer->get_line_count() - 2;
+		g_presentpos_pub = presentpos;
 		refBuffer->insert_with_tags(refBuffer->end(),future, tagsNosyncline);
 	}
 	else{
@@ -224,9 +226,9 @@ static void apply_lyrics(DB_playItem_t *track, string past, string present, stri
 	}
 }
 
-void set_lyrics(DB_playItem_t *track, string past, string present, string future, string padding, bool synced) {
-	run_on_main_thread([track, past, present, future, padding, synced] {
-		apply_lyrics(track, past, present, future, padding, synced);
+void set_lyrics(DB_playItem_t *track, string past, string present, string future, string padding, bool synced, int presentpos) {
+	run_on_main_thread([track, past, present, future, padding, synced, presentpos] {
+		apply_lyrics(track, past, present, future, padding, synced, presentpos);
 	});
 }
 
@@ -388,7 +390,8 @@ static gboolean remeasure_tick(gpointer) {
 		return G_SOURCE_REMOVE;
 	}
 	int pl = g_present_line;
-	if (pl < 3) {
+	int presentpos = g_presentpos_pub;
+	if (pl < 3 || presentpos < 0) {
 		return G_SOURCE_CONTINUE;
 	}
 	vector<int> sizes = get_linessizes();
@@ -408,44 +411,55 @@ static gboolean remeasure_tick(gpointer) {
 	sizes[4] = r2.get_y() - r1.get_y();
 	sizes[5] = r3.get_y() - r2.get_y();
 
-	int budget = sizes[0] - (sizes[3] + sizes[4] + sizes[5]);
-	int acc = 0;
-	int window = 0;
-	Gdk::Rectangle rp;
-	lyricView->get_iter_location(refBuffer->get_iter_at_line(pl), rp);
-	int prev_y = rp.get_y();
-	for (int k = pl - 1; k >= 3 && prev_y > 0; k--) {
-		Gdk::Rectangle rk;
+	// Refresh the height of every lyric line that is currently laid out. The
+	// buffer holds header + padding + past + present + future, so buffer line
+	// k maps to lyric index presentpos + (k - pl); lines below the fold report
+	// no position and keep their previous value. Patching the shared array is
+	// what lets the window grow again: a trimmed-away line keeps the height it
+	// had while it was still visible.
+	int line_count = refBuffer->get_line_count();
+	for (int k = 3; k < line_count - 1; k++) {
+		Gdk::Rectangle rk, rk2;
 		lyricView->get_iter_location(refBuffer->get_iter_at_line(k), rk);
-		int ky = rk.get_y();
-		if (ky <= 0) {
-			break; // above the laid-out area
+		lyricView->get_iter_location(refBuffer->get_iter_at_line(k + 1), rk2);
+		int h = rk2.get_y() - rk.get_y();
+		if (h <= 0) {
+			continue;
 		}
-		int h = prev_y - ky;
-		if (h <= 0 || acc + h > budget) {
-			break;
-		}
-		// Stop at the padding block (near-zero-height tagSmall lines) above the
-		// past lines: those are not lyric lines and would inflate the window
-		// without bound, pushing the highlight off screen on long songs.
 		Gtk::TextIter it = refBuffer->get_iter_at_line(k);
-		bool is_padding = !tagPadding.empty();
+		bool is_padding = false;
 		for (auto tag : it.get_tags()) {
-			if (tag == tagPadding[0]) {
+			if (!tagPadding.empty() && tag == tagPadding[0]) {
 				is_padding = true;
 				break;
 			}
 		}
 		if (is_padding || h <= 4) {
+			continue; // padding block, not a lyric line
+		}
+		int j = presentpos + (k - pl);
+		if (j >= 0 && (size_t)(j + 6) < sizes.size()) {
+			sizes[j + 6] = h;
+		}
+	}
+
+	// Window: how many lyric lines above the highlight fit between the header
+	// and the vertical target, using the refreshed heights.
+	int budget = sizes[0] - (sizes[3] + sizes[4] + sizes[5]);
+	int acc = 0;
+	int window = 0;
+	for (int j = presentpos - 1; j >= 0; j--) {
+		if ((size_t)(j + 6) >= sizes.size()) {
+			break;
+		}
+		int h = sizes[j + 6];
+		if (h <= 4 || acc + h > budget) {
 			break;
 		}
 		acc += h;
 		window++;
-		prev_y = ky;
 	}
-	if (window > 0) {
-		set_pub_window(window);
-	}
+	set_pub_window(window);
 	set_linessizes(sizes);
 	return G_SOURCE_CONTINUE;
 }

@@ -280,8 +280,7 @@ void write_synced( DB_playItem_t *it){
 	for (unsigned i = minimuntopad; i < lrc.position.size()-2 && lrc.position[i+1] < pos; i++){
 		past.append(lrc.synclyrics[i] + "\n");
 	}
-//		cout << "Pos: " << pos << " min2pad: " << minimuntopad << " lrc.position[minimuntopad + 1]: " << lrc.synclyrics[minimuntopad + 1] << "                                 " << "LCS: " << linescharactersizes.size() << "\t\r" << std::flush;
-	set_lyrics(it, past, present, future, padding, true);
+	set_lyrics(it, past, present, future, padding, true, presentpos);
 }
 
 // Main loop to update lyrics on real time.

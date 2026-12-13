@@ -17,7 +17,7 @@ using namespace std;
 
 bool isValidHexaCode(string str);
 
-void set_lyrics(DB_playItem_t *track, string past, string present, string future, string padding, bool synced = false);
+void set_lyrics(DB_playItem_t *track, string past, string present, string future, string padding, bool synced = false, int presentpos = -1);
 
 void sync_or_unsync(bool syncedlyrics);
 
