@@ -254,8 +254,13 @@ void write_synced( DB_playItem_t *it){
 	
 	//Add padding variable at beginning of lyrics to show to make scroll when removing a past line.
 	if ((!sizes.empty() && window > 0 && presentpos > window) && (size_t)(presentpos+1) < lrc.position.size()){
+		// Slide by the CURRENT lyric line's own display height (it may wrap
+		// onto several lines). The old code indexed sizes[minimuntopad+5],
+		// which is an unrelated line -- often a wrapped one further down --
+		// and pushed the highlight far below its target near the end of a
+		// song with long lyrics.
 		int lineheight = 0;
-		int idx = minimuntopad + 5;
+		int idx = 6 + presentpos;
 		if (idx >= 0 && idx < (int)sizes.size()) {
 			lineheight = sizes[idx] - 1;
 		}
