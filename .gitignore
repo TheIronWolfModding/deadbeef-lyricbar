@@ -63,3 +63,6 @@ src/resources.h
 
 # Editor/backup files
 *~
+
+# Build output
+*.so
