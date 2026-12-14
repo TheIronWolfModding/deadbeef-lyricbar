@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-13 11:58-0800\n"
+"POT-Creation-Date: 2026-12-14 08:44-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -185,11 +185,11 @@ msgstr ""
 msgid "Edit"
 msgstr ""
 
-#: src/ui.cpp:201 src/utils.cpp:1047
+#: src/ui.cpp:206 src/utils.cpp:1088
 msgid "Unknown Artist"
 msgstr ""
 
-#: src/ui.cpp:202 src/utils.cpp:1048
+#: src/ui.cpp:207 src/utils.cpp:1089
 msgid "Unknown Title"
 msgstr ""
 
@@ -197,67 +197,67 @@ msgstr ""
 msgid "Error with lyrics file or metadata"
 msgstr ""
 
-#: src/utils.cpp:908
+#: src/utils.cpp:949
 msgid "Listened once"
 msgstr ""
 
-#: src/utils.cpp:912
+#: src/utils.cpp:953
 msgid "Listened "
 msgstr ""
 
-#: src/utils.cpp:914
+#: src/utils.cpp:955
 msgid " times"
 msgstr ""
 
-#: src/utils.cpp:920
+#: src/utils.cpp:961
 msgid "For the first time "
 msgstr ""
 
-#: src/utils.cpp:923 src/utils.cpp:937
+#: src/utils.cpp:964 src/utils.cpp:978
 msgid "at "
 msgstr ""
 
-#: src/utils.cpp:928
+#: src/utils.cpp:969
 msgid "Never listened before"
 msgstr ""
 
-#: src/utils.cpp:934
+#: src/utils.cpp:975
 msgid "For the last time the "
 msgstr ""
 
-#: src/utils.cpp:949
+#: src/utils.cpp:990
 msgid "Unknown"
 msgstr ""
 
-#: src/utils.cpp:953
+#: src/utils.cpp:994
 msgid "There is one file in line"
 msgstr ""
 
-#: src/utils.cpp:957
+#: src/utils.cpp:998
 msgid "There are "
 msgstr ""
 
-#: src/utils.cpp:959
+#: src/utils.cpp:1000
 msgid " files in line"
 msgstr ""
 
-#: src/utils.cpp:964
+#: src/utils.cpp:1005
 msgid "Publisher: "
 msgstr ""
 
-#: src/utils.cpp:979
+#: src/utils.cpp:1020
 msgid "Released date: "
 msgstr ""
 
-#: src/utils.cpp:985
+#: src/utils.cpp:1026
 msgid "Genre: "
 msgstr ""
 
-#: src/utils.cpp:991
+#: src/utils.cpp:1032
 msgid "Creators:"
 msgstr ""
 
-#: src/utils.cpp:1068
+#: src/utils.cpp:1109
 msgid "Loading..."
 msgstr ""
 

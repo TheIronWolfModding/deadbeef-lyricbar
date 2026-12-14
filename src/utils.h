@@ -54,8 +54,9 @@ vector<int> get_linessizes();
 // measured from live geometry on the main thread (see remeasure_tick in
 // ui.cpp); the scrolling handler keeps exactly this many lines above the
 // highlight, so wrapped lines no longer push it down over a long song.
-int get_pub_window();
-void set_pub_window(int n);
+
+// Height in pixels of one padding (tagSmall) line, calibrated on the main thread.
+int get_tiny_h();
 
 string specialforplus(const char* text);
 

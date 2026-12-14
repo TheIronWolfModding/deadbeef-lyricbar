@@ -232,45 +232,86 @@ void write_synced( DB_playItem_t *it){
 		}
 	}
 
-	// Window of past lines that fit above the highlight, as measured from the
-	// live geometry on the main thread (see remeasure_tick in ui.cpp).
-	int window = get_pub_window();
+	// Window of past lines that fit above the highlight. Computed here from
+	// the (main-thread-refreshed) heights instead of using a value published
+	// once per second: a lagged window made the padding jump +one line at a
+	// line boundary and then -one line a second later, which read as the
+	// lyrics jumping forward and back during the first lines of a song.
+	int window = 0;
+	{
+		int header = sizes.size() >= 7 ? sizes[3] + sizes[4] + sizes[5] : 0;
+		int budget0 = (sizes.empty() ? 0 : sizes[0]) - header;
+		int acc = 0;
+		for (int j = presentpos - 1; j >= 0; j--) {
+			if ((size_t)(j + 6) >= sizes.size()) {
+				break;
+			}
+			int h = sizes[j + 6];
+			if (h <= 4 || acc + h > budget0) {
+				break;
+			}
+			acc += h;
+			window++;
+		}
+	}
 	if (window <= 0 && !sizes.empty()) {
 		window = sizes[1];
 	}
 	minimuntopad = presentpos > window ? presentpos - window : 0;
 
-	//Add padding variable at beginning of lyrics to show to make scroll with first lines.
-	if (!sizes.empty() && (size_t)(sizes[1]+1) < lrc.position.size()){
-	    pad = int((lrc.position[sizes[1]+1] - pos)/(lrc.position[sizes[1]+1])*sizes[0]);
-	    if (!scrub && pad == previous_pad){
-	        return; //If to avoid write again when nothing has changed.
-	    }
-		padding.assign(std::max(0, pad), '\n');
-	    if (pad > 0){
-	        previous_pad = pad;	//Update only when is really something to pad to don't override next use of pad/previous_pad.
-	    }	
-	}
-	
-	//Add padding variable at beginning of lyrics to show to make scroll when removing a past line.
-	if ((!sizes.empty() && window > 0 && presentpos > window) && (size_t)(presentpos+1) < lrc.position.size()){
-		// Slide by the CURRENT lyric line's own display height (it may wrap
-		// onto several lines). The old code indexed sizes[minimuntopad+5],
-		// which is an unrelated line -- often a wrapped one further down --
-		// and pushed the highlight far below its target near the end of a
-		// song with long lyrics.
-		int lineheight = 0;
-		int idx = 6 + presentpos;
-		if (idx >= 0 && idx < (int)sizes.size()) {
-			lineheight = sizes[idx] - 1;
+	// Unified padding, in pixels converted to padding lines with the height
+	// measured on the main thread:
+	//  - gapfill pushes the sheet down so the highlighted line lands on the
+	//    target while there is not enough lyric above it (early song). It
+	//    shrinks by exactly one line height as each line joins the past, so
+	//    the sheet stays continuous across line boundaries instead of
+	//    jumping the way the old time-fraction formula did.
+	//  - the slide term moves the sheet up by a fraction of the current
+	//    line's height while the line is being sung (smooth scroll).
+	if (!sizes.empty() && presentpos >= 0 && (size_t)(presentpos+1) < lrc.position.size()) {
+		int header = sizes[3] + sizes[4] + sizes[5];
+		int budget = sizes[0] - header;
+		int sum_past = 0;
+		for (int j = minimuntopad; j < presentpos; j++) {
+			if (j >= 0 && (size_t)(j + 6) < sizes.size()) {
+				sum_past += sizes[j + 6];
+			}
 		}
-		pad = int(((lrc.position[presentpos +1] - pos)/(lrc.position[presentpos+1]
-		     -lrc.position[presentpos]))*lineheight);
-	    if (!scrub && pad == previous_pad){
-	        return; //"if" to avoid write again when nothing has changed.
-	    }
+		int h_cur = 0;
+		if ((size_t)(presentpos + 6) < sizes.size()) {
+			h_cur = sizes[presentpos + 6];
+		}
+		float frac = 0.0f;
+		if (lrc.position[presentpos+1] > lrc.position[presentpos]) {
+			frac = (float)((lrc.position[presentpos+1] - pos) /
+				(lrc.position[presentpos+1] - lrc.position[presentpos]));
+		}
+		int fit = budget - sum_past;
+		if (fit < 0) {
+			fit = 0;
+		}
+		// Ramp the smooth-slide term in only once the room above the
+		// highlight has shrunk to about one line: while there is plenty of
+		// room (early song) the sheet stays static and centred instead of
+		// snapping down and creeping up on every line boundary.
+		float scale = 0.0f;
+		if (h_cur > 0) {
+			scale = (float)(2 * h_cur - fit) / (float)h_cur;
+			if (scale < 0.0f) {
+				scale = 0.0f;
+			}
+			if (scale > 1.0f) {
+				scale = 1.0f;
+			}
+		}
+		int pad_px = fit + (int)(scale * frac * h_cur);
+		int tiny = get_tiny_h();
+		pad = tiny > 0 ? pad_px / tiny : pad_px;
+		if (!scrub && pad == previous_pad) {
+			return; //If to avoid write again when nothing has changed.
+		}
 		padding.assign(std::max(0, pad), '\n');
-        previous_pad = pad;
+		previous_pad = pad;
 	}
 	else if (scrub) {
 		previous_pad = -1;

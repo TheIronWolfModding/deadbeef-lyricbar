@@ -9,6 +9,11 @@
 // publish how many past lines fit above the target.
 static int g_present_line = -1;
 static int g_presentpos_pub = -1;
+static int g_tiny_h = 1;
+
+int get_tiny_h() {
+	return g_tiny_h;
+}
 static gboolean remeasure_tick(gpointer);
 
 #include <vector>
@@ -445,21 +450,35 @@ static gboolean remeasure_tick(gpointer) {
 
 	// Window: how many lyric lines above the highlight fit between the header
 	// and the vertical target, using the refreshed heights.
-	int budget = sizes[0] - (sizes[3] + sizes[4] + sizes[5]);
-	int acc = 0;
-	int window = 0;
-	for (int j = presentpos - 1; j >= 0; j--) {
-		if ((size_t)(j + 6) >= sizes.size()) {
-			break;
+	// Calibrate the padding line height: the first padding lines sit at
+	// buffer lines 3.. and are always laid out at the top of the view.
+	if (line_count > 5) {
+		bool pad3 = false, pad4 = false;
+		Gtk::TextIter i3 = refBuffer->get_iter_at_line(3);
+		for (auto tag : i3.get_tags()) {
+			if (!tagPadding.empty() && tag == tagPadding[0]) {
+				pad3 = true;
+				break;
+			}
 		}
-		int h = sizes[j + 6];
-		if (h <= 4 || acc + h > budget) {
-			break;
+		Gtk::TextIter i4 = refBuffer->get_iter_at_line(4);
+		for (auto tag : i4.get_tags()) {
+			if (!tagPadding.empty() && tag == tagPadding[0]) {
+				pad4 = true;
+				break;
+			}
 		}
-		acc += h;
-		window++;
+		if (pad3 && pad4) {
+			Gdk::Rectangle a, b;
+			lyricView->get_iter_location(i3, a);
+			lyricView->get_iter_location(i4, b);
+			int h = b.get_y() - a.get_y();
+			if (h > 0) {
+				g_tiny_h = h;
+			}
+		}
 	}
-	set_pub_window(window);
+
 	set_linessizes(sizes);
 	return G_SOURCE_CONTINUE;
 }
