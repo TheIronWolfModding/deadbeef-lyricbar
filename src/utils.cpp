@@ -285,26 +285,22 @@ void write_synced( DB_playItem_t *it){
 		if (lrc.position[presentpos+1] > lrc.position[presentpos]) {
 			frac = (float)((lrc.position[presentpos+1] - pos) /
 				(lrc.position[presentpos+1] - lrc.position[presentpos]));
+			if (frac < 0.0f) {
+				frac = 0.0f;
+			}
+			if (frac > 1.0f) {
+				frac = 1.0f;
+			}
 		}
 		int fit = budget - sum_past;
 		if (fit < 0) {
 			fit = 0;
 		}
-		// Ramp the smooth-slide term in only once the room above the
-		// highlight has shrunk to about one line: while there is plenty of
-		// room (early song) the sheet stays static and centred instead of
-		// snapping down and creeping up on every line boundary.
-		float scale = 0.0f;
-		if (h_cur > 0) {
-			scale = (float)(2 * h_cur - fit) / (float)h_cur;
-			if (scale < 0.0f) {
-				scale = 0.0f;
-			}
-			if (scale > 1.0f) {
-				scale = 1.0f;
-			}
-		}
-		int pad_px = fit + (int)(scale * frac * h_cur);
+		// Slide term: the sheet eases up by one line height over the duration
+		// of the current line (frac 1 -> 0), the same snap-and-creep the
+		// mid-song scroll has always used; the gap-fill absorbs the line
+		// that joins the past at the next boundary.
+		int pad_px = fit + (int)(frac * h_cur);
 		int tiny = get_tiny_h();
 		pad = tiny > 0 ? pad_px / tiny : pad_px;
 		if (!scrub && pad == previous_pad) {
@@ -312,6 +308,7 @@ void write_synced( DB_playItem_t *it){
 		}
 		padding.assign(std::max(0, pad), '\n');
 		previous_pad = pad;
+		}
 	}
 	else if (scrub) {
 		previous_pad = -1;
