@@ -308,7 +308,6 @@ void write_synced( DB_playItem_t *it){
 		}
 		padding.assign(std::max(0, pad), '\n');
 		previous_pad = pad;
-		}
 	}
 	else if (scrub) {
 		previous_pad = -1;
