@@ -472,7 +472,7 @@ static DB_playItem_t *current_lyrics_track = nullptr;
 static string current_lyrics_text;
 static bool current_lyrics_sync = false;
 static std::atomic<int> scroll_mode_cache{-1};
-static const struct timespec openlyrics_ts = {0, 16000000};
+static const struct timespec openlyrics_ts = {0, 5000000};
 
 static void remember_current_lyrics(DB_playItem_t *track, const parsed_lyrics &lyrics) {
 	DB_playItem_t *old = nullptr;
@@ -548,7 +548,7 @@ static void openlyrics_listener(DB_playItem_t *track, unsigned generation) {
 	int not_playing_ms = 0;
 	while (!death_signal.load() && listener_generation.load() == generation) {
 		if (!is_playing(track)) {
-			not_playing_ms += 16;
+			not_playing_ms += 5;
 			if (not_playing_ms > 2000) {
 				break;
 			}
@@ -594,7 +594,7 @@ static void openlyrics_listener(DB_playItem_t *track, unsigned generation) {
 		}
 		last_pos = pos;
 		if (scrub_cooldown_ms > 0) {
-			scrub_cooldown_ms -= 16;
+			scrub_cooldown_ms -= 5;
 			nanosleep(&openlyrics_ts, nullptr);
 			continue;
 		}
