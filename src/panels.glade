@@ -366,6 +366,12 @@
     <property name="step-increment">5</property>
     <property name="page-increment">10</property>
   </object>
+  <object class="GtkAdjustment" id="Animation_speed_adjustment">
+    <property name="lower">10</property>
+    <property name="upper">500</property>
+    <property name="step-increment">10</property>
+    <property name="page-increment">50</property>
+  </object>
   <object class="GtkWindow" id="ConfigWindow">
     <property name="can-focus">False</property>
     <property name="title" translatable="yes">Configuración</property>
@@ -383,7 +389,7 @@
           <placeholder/>
         </child>
         <child>
-          <!-- n-columns=6 n-rows=14 -->
+          <!-- n-columns=6 n-rows=16 -->
           <object class="GtkGrid" id="GTKGrid">
             <property name="visible">True</property>
             <property name="can-focus">False</property>
@@ -987,6 +993,58 @@
                 <property name="left-attach">2</property>
                 <property name="top-attach">13</property>
                 <property name="width">3</property>
+              </packing>
+            </child>
+            <child>
+              <object class="GtkCheckButton" id="Check_openlyrics_scroll">
+                <property name="label" translatable="yes">OpenLyrics scroll mode</property>
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="receives-default">False</property>
+                <property name="halign">start</property>
+                <property name="valign">center</property>
+                <property name="draw-indicator">True</property>
+              </object>
+              <packing>
+                <property name="left-attach">1</property>
+                <property name="top-attach">14</property>
+                <property name="width">4</property>
+              </packing>
+            </child>
+            <child>
+              <object class="GtkLabel" id="Animation_speed_label">
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="halign">end</property>
+                <property name="margin-end">3</property>
+                <property name="label" translatable="yes">Animation speed %:</property>
+                <property name="justify">right</property>
+              </object>
+              <packing>
+                <property name="left-attach">1</property>
+                <property name="top-attach">15</property>
+                <property name="width">2</property>
+              </packing>
+            </child>
+            <child>
+              <object class="GtkSpinButton" id="Animation_speed">
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="halign">start</property>
+                <property name="valign">center</property>
+                <property name="width-chars">4</property>
+                <property name="text" translatable="yes">100</property>
+                <property name="tooltip-text" translatable="yes">Synced lyric transition speed; 100% is the current speed</property>
+                <property name="input-purpose">digits</property>
+                <property name="adjustment">Animation_speed_adjustment</property>
+                <property name="climb-rate">10</property>
+                <property name="digits">0</property>
+                <property name="numeric">True</property>
+              </object>
+              <packing>
+                <property name="left-attach">3</property>
+                <property name="top-attach">15</property>
+                <property name="width">2</property>
               </packing>
             </child>
           </object>

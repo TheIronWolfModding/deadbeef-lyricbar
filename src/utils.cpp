@@ -18,6 +18,7 @@
 #include <pthread.h>
 #include <atomic>
 #include <mutex>
+#include <cmath>
 
 
 using namespace std;
@@ -31,10 +32,15 @@ using namespace std;
 std::atomic<bool> death_signal{false};
 std::atomic<unsigned> listener_generation{0};
 static std::atomic<unsigned> lyrics_update_generation{0};
+static std::mutex display_mutex;
 bool lyricstart     = false;
 bool syncedlyrics   = false;
-int previous_pad    = 0;
+std::atomic<int> previous_pad{0};
 std::atomic<bool> scrub_detected{false};
+// The legacy listener and a new lyric display can overlap briefly while a
+// generation change is being processed. Serialize access to their shared
+// parsed lyric vector without changing the legacy scrolling algorithm.
+static std::mutex legacy_lyrics_mutex;
 // Number of lyric lines that fit between the header and the vertical target,
 // measured from live geometry on the main thread (see remeasure_tick in
 // ui.cpp). The scrolling handler keeps this many lines plus one probe line
@@ -50,19 +56,32 @@ void set_pub_window(int n) {
 struct timespec ts  = {0, 50000000};
 extern "C" void lyricbar_request_shutdown(void) {
 	death_signal.store(true);
+	cancel_all_lyrics_updates();
+	// lyricbar_stop() can run without destroying the GTK widget. Marshal the
+	// OpenLyrics cancellation so its timers and adjustment are stopped too.
+	cancel_openlyrics_ui(current_listener_generation());
 }
 void cancel_synced_lyrics_listener() {
-	++listener_generation;
+	lock_guard<mutex> lock(display_mutex);
+	unsigned generation = ++listener_generation;
+	cancel_openlyrics_ui(generation);
 }
 void reset_synced_scroll_state() {
 	previous_pad = -1;
 	scrub_detected.store(true);
 }
 unsigned next_lyrics_update_generation() {
+	lock_guard<mutex> lock(display_mutex);
 	return ++lyrics_update_generation;
 }
 bool is_current_lyrics_update(unsigned generation) {
 	return lyrics_update_generation.load() == generation;
+}
+bool is_listener_generation_current(unsigned generation) {
+	return !death_signal.load() && listener_generation.load() == generation;
+}
+unsigned current_listener_generation() {
+	return listener_generation.load();
 }
 static vector<int> linessizes;
 static std::mutex linessizes_mutex;
@@ -99,6 +118,10 @@ bool is_playing(DB_playItem_t *track) {
 //************ Functions to make scroll on sync lyrics. ***************
 //---------------------------------------------------------------------
 
+bool openlyrics_scroll_enabled() {
+    return deadbeef && deadbeef->conf_get_int("lyricbar.openlyrics_scroll", 0) != 0;
+}
+
 // Functions to bubble sort lyrics and timestamps.
 void swap(double *xp, double *yp)
 {
@@ -124,6 +147,7 @@ struct sync bubbleSort(vector<double> arr, vector<string> text ,  int n)
 		errortext.push_back(_("Error with lyrics file or metadata"));
 		cout << "Error with lyrics file or metadata \n";
 		struct sync error = {errortext, nullposition};
+	error.error = true;
 		return error;
 	}
 	else{
@@ -195,7 +219,14 @@ struct sync lyric2vector( string lyrics){
 }
 
 // Function to scroll and remark line:
-void write_synced( DB_playItem_t *it){
+void write_synced( DB_playItem_t *it, unsigned generation){
+	if (death_signal.load() || listener_generation.load() != generation) {
+		return;
+	}
+	lock_guard<mutex> lock(legacy_lyrics_mutex);
+	if (death_signal.load() || listener_generation.load() != generation) {
+		return;
+	}
 	float pos = deadbeef->streamer_get_playpos();
 	int presentpos = 0;
 	int minimuntopad = 0;
@@ -317,7 +348,7 @@ void write_synced( DB_playItem_t *it){
 	for (unsigned i = minimuntopad; i < lrc.position.size()-2 && lrc.position[i+1] < pos; i++){
 		past.append(lrc.synclyrics[i] + "\n");
 	}
-	set_lyrics(it, past, present, future, padding, true, presentpos);
+	set_lyrics(it, past, present, future, padding, true, presentpos, 0, generation);
 }
 
 // Main loop to update lyrics on real time.
@@ -368,19 +399,30 @@ void thread_listener(DB_playItem_t *track, unsigned generation) {
 			continue;
 		}
 
-		write_synced(track);
+		write_synced(track, generation);
 	}
 
 	deadbeef->pl_item_unref(track);
 }
 
 // Main loop thread caller.
-void chopset_lyrics(DB_playItem_t *track, string lyrics){
+void chopset_lyrics(DB_playItem_t *track, string lyrics, unsigned generation){
 //	cout << "Chopset lyrics" "\n";
+	if (death_signal.load() || listener_generation.load() != generation) {
+		return;
+	}
+	lock_guard<mutex> lock(legacy_lyrics_mutex);
+	if (death_signal.load() || listener_generation.load() != generation) {
+		return;
+	}
 	lrc = lyric2vector(lyrics);
 	DB_playItem_t *it = deadbeef->streamer_get_playing_track_safe();
 
 	if (!it) {
+		return;
+	}
+	if (track != it || listener_generation.load() != generation) {
+		deadbeef->pl_item_unref(it);
 		return;
 	}
 
@@ -408,15 +450,269 @@ void chopset_lyrics(DB_playItem_t *track, string lyrics){
 		// sizelines() touches the lyrics TextView, and GTK is not thread-safe:
 		// request_sizelines() marshals the work onto the GTK main thread and
 		// stores the result in the linessizes global.
-		request_sizelines(track, prelyrics);
+		request_sizelines(track, prelyrics, generation);
 	}
 
+	if (listener_generation.load() != generation || death_signal.load()) {
+		deadbeef->pl_item_unref(it);
+		return;
+	}
 	previous_pad = 0;
 	deadbeef->pl_item_ref(it);
-	unsigned generation = ++listener_generation;
 	thread t1(thread_listener, it, generation);
 	t1.detach();
 	deadbeef->pl_item_unref(it);
+}
+
+// OpenLyrics playback controller. The track reference is owned by the
+// listener until it exits; the UI receives only value snapshots, never a
+// GTK object or an unowned track pointer.
+static std::mutex current_lyrics_mutex;
+static DB_playItem_t *current_lyrics_track = nullptr;
+static string current_lyrics_text;
+static bool current_lyrics_sync = false;
+static std::atomic<int> scroll_mode_cache{-1};
+static const struct timespec openlyrics_ts = {0, 16000000};
+
+static void remember_current_lyrics(DB_playItem_t *track, const parsed_lyrics &lyrics) {
+	DB_playItem_t *old = nullptr;
+	{
+		lock_guard<mutex> lock(current_lyrics_mutex);
+		old = current_lyrics_track;
+		if (track) {
+			deadbeef->pl_item_ref(track);
+		}
+		current_lyrics_track = track;
+		current_lyrics_text = lyrics.lyrics;
+		current_lyrics_sync = lyrics.sync;
+	}
+	if (old) {
+		deadbeef->pl_item_unref(old);
+	}
+}
+
+static void clear_current_lyrics() {
+	DB_playItem_t *old = nullptr;
+	{
+		lock_guard<mutex> lock(current_lyrics_mutex);
+		old = current_lyrics_track;
+		current_lyrics_track = nullptr;
+		current_lyrics_text.clear();
+		current_lyrics_sync = false;
+	}
+	if (old) {
+		deadbeef->pl_item_unref(old);
+	}
+}
+
+void cancel_all_lyrics_updates() {
+	lock_guard<mutex> lock(display_mutex);
+	++listener_generation;
+	++lyrics_update_generation;
+	clear_current_lyrics();
+}
+
+unsigned prepare_lyrics_update(unsigned update_generation) {
+	lock_guard<mutex> lock(display_mutex);
+	if (!is_current_lyrics_update(update_generation) || death_signal.load()) {
+		return 0;
+	}
+	unsigned generation = ++listener_generation;
+	cancel_openlyrics_ui(generation);
+	// Keep the last displayed lyrics cached. A mode toggle can still use them
+	// while a same-track reload is in progress; update generation checks keep
+	// an older track's callback from being displayed.
+	set_linessizes({});
+	return generation;
+}
+
+static void openlyrics_metadata(DB_playItem_t *track, string &title, string &artist) {
+	title.clear();
+	artist.clear();
+	deadbeef->pl_lock();
+	const char *value = deadbeef->pl_find_meta(track, "title");
+	if (value) {
+		title = value;
+	}
+	value = deadbeef->pl_find_meta(track, "artist");
+	if (value) {
+		artist = value;
+	}
+	deadbeef->pl_unlock();
+}
+
+static void openlyrics_listener(DB_playItem_t *track, unsigned generation) {
+	bool have_last_pos = false;
+	double last_pos = 0.0;
+	int scrub_cooldown_ms = 0;
+	int not_playing_ms = 0;
+	while (!death_signal.load() && listener_generation.load() == generation) {
+		if (!is_playing(track)) {
+			not_playing_ms += 16;
+			if (not_playing_ms > 2000) {
+				break;
+			}
+			nanosleep(&openlyrics_ts, nullptr);
+			continue;
+		}
+		not_playing_ms = 0;
+		if (deadbeef->get_output() && deadbeef->get_output()->state() == 2) {
+			// Paused playback does not advance, but a seek still must reposition
+			// the lyrics. Send only initial/changed snapshots, not a redraw every
+			// 16 ms while the position remains unchanged.
+			double pos = deadbeef->streamer_get_playpos();
+			if (!have_last_pos || std::fabs(pos - last_pos) > 0.001) {
+				last_pos = pos;
+				have_last_pos = true;
+				double duration = deadbeef->pl_get_item_duration(track);
+				update_openlyrics_scroll(generation, pos, duration);
+			}
+			nanosleep(&openlyrics_ts, nullptr);
+			continue;
+		}
+
+		double pos = deadbeef->streamer_get_playpos();
+		if (!have_last_pos) {
+			// The first playing sample is a position snapshot, not a seek. In
+			// particular, a track started at 00:01 must not enter scrub cooldown.
+			last_pos = pos;
+			have_last_pos = true;
+			double duration = deadbeef->pl_get_item_duration(track);
+			update_openlyrics_scroll(generation, pos, duration);
+			nanosleep(&openlyrics_ts, nullptr);
+			continue;
+		}
+		double delta = pos - last_pos;
+		if (delta < 0) {
+			delta = -delta;
+		}
+		if (delta > 1.5) {
+			scrub_cooldown_ms = 350;
+			last_pos = pos;
+			nanosleep(&openlyrics_ts, nullptr);
+			continue;
+		}
+		last_pos = pos;
+		if (scrub_cooldown_ms > 0) {
+			scrub_cooldown_ms -= 16;
+			nanosleep(&openlyrics_ts, nullptr);
+			continue;
+		}
+
+		double duration = deadbeef->pl_get_item_duration(track);
+		update_openlyrics_scroll(generation, pos, duration);
+		nanosleep(&openlyrics_ts, nullptr);
+	}
+	deadbeef->pl_item_unref(track);
+}
+
+static void start_openlyrics_listener(DB_playItem_t *track, unsigned generation) {
+	deadbeef->pl_item_ref(track);
+	thread listener(openlyrics_listener, track, generation);
+	listener.detach();
+}
+
+static void start_openlyrics_synced(DB_playItem_t *track, const string &lyrics, unsigned generation) {
+	struct sync parsed = lyric2vector(lyrics);
+	if (parsed.error || parsed.synclyrics.empty() || parsed.position.size() != parsed.synclyrics.size()) {
+		// Keep the legacy parser's error display for malformed input.
+		chopset_lyrics(track, lyrics, generation);
+		return;
+	}
+	string title, artist;
+	openlyrics_metadata(track, title, artist);
+	set_openlyrics_synced(title, artist, parsed.synclyrics, parsed.position, generation);
+	start_openlyrics_listener(track, generation);
+}
+
+static void start_openlyrics_unsynced(DB_playItem_t *track, const string &lyrics, unsigned generation) {
+	string title, artist;
+	openlyrics_metadata(track, title, artist);
+	set_openlyrics_unsynced(title, artist, lyrics, generation);
+	start_openlyrics_listener(track, generation);
+}
+
+// display_mutex is held by the caller. The generation has already been
+// allocated and all older display/listener generations have been invalidated.
+static void display_lyrics_locked(DB_playItem_t *track, const parsed_lyrics &lyrics, unsigned generation, unsigned update_generation) {
+	cancel_openlyrics_ui(generation);
+	remember_current_lyrics(track, lyrics);
+	if (lyrics.sync) {
+		if (openlyrics_scroll_enabled()) {
+			start_openlyrics_synced(track, lyrics.lyrics, generation);
+		}
+		else {
+			chopset_lyrics(track, lyrics.lyrics, generation);
+		}
+	}
+	else {
+		if (openlyrics_scroll_enabled()) {
+			start_openlyrics_unsynced(track, lyrics.lyrics, generation);
+		}
+		else {
+			set_lyrics(track, "", "", lyrics.lyrics, "", false, -1, update_generation, generation);
+		}
+	}
+	sync_or_unsync(lyrics.sync, generation, update_generation);
+}
+
+void display_lyrics(DB_playItem_t *track, const parsed_lyrics &lyrics, unsigned update_generation) {
+	if (!track || !deadbeef) {
+		return;
+	}
+	lock_guard<mutex> lock(display_mutex);
+	if (death_signal.load() || !is_current_lyrics_update(update_generation)) {
+		return;
+	}
+
+	// Allocate one token for the listener and every queued UI callback. A
+	// newer display invalidates both, so stale worker/idle callbacks cannot
+	// overwrite the new track or scroll mode.
+	unsigned generation = ++listener_generation;
+	display_lyrics_locked(track, lyrics, generation, update_generation);
+}
+
+void refresh_scroll_mode() {
+	if (!deadbeef) {
+		return;
+	}
+	scroll_mode_cache.store(deadbeef->conf_get_int("lyricbar.openlyrics_scroll", 0));
+	DB_playItem_t *track = nullptr;
+	string text;
+	bool sync = false;
+	lock_guard<mutex> display_lock(display_mutex);
+	{
+		lock_guard<mutex> lock(current_lyrics_mutex);
+		if (!current_lyrics_track || current_lyrics_text.empty()) {
+			return;
+		}
+		track = current_lyrics_track;
+		deadbeef->pl_item_ref(track);
+		text = current_lyrics_text;
+		sync = current_lyrics_sync;
+	}
+	if (!is_playing(track)) {
+		deadbeef->pl_item_unref(track);
+		return;
+	}
+
+	// Serialize the snapshot and its replacement with ordinary displays. Do
+	// not invalidate lyrics_update_generation here: a same-track reload may
+	// still be in flight and must be allowed to install its newer text later.
+	unsigned generation = ++listener_generation;
+	set_linessizes({});
+	display_lyrics_locked(track, parsed_lyrics{text, sync}, generation, lyrics_update_generation.load());
+	deadbeef->pl_item_unref(track);
+}
+
+void refresh_scroll_mode_if_changed() {
+	if (!deadbeef) {
+		return;
+	}
+	int mode = deadbeef->conf_get_int("lyricbar.openlyrics_scroll", 0);
+	if (scroll_mode_cache.load() != mode) {
+		refresh_scroll_mode();
+	}
 }
 
 //---------------------------------------------------------------------
@@ -885,7 +1181,7 @@ void save_lyrics(DB_playItem_t *track, struct parsed_lyrics lyrics) {
 }
 
 //Sets track info if no lyrics founded.
-void set_info(DB_playItem_t *track) {
+void set_info(DB_playItem_t *track, unsigned update_generation, unsigned view_generation) {
 	string info = "";
 	deadbeef->pl_lock();
     int count  = deadbeef->pl_find_meta_int(track, "PLAY_COUNTER", -1);
@@ -1048,7 +1344,7 @@ void set_info(DB_playItem_t *track) {
 	    info.append("\n");
 	}
 
-	set_lyrics(track, info, "",  "", "");
+	set_lyrics(track, info, "",  "", "", false, -1, update_generation, view_generation);
 }
 
 //Main function:
@@ -1063,18 +1359,15 @@ void update_lyrics(void *ctx_ptr) {
 		return !is_current_lyrics_update(generation) || !is_playing(track) || death_signal.load();
 	};
 
-	set_linessizes({});
+	unsigned view_generation = prepare_lyrics_update(generation);
+	if (!view_generation) {
+		return;
+	}
 	struct parsed_lyrics meta_lyrics = get_lyrics_from_metadata(track);
 	if (stale()) return;
 	if (meta_lyrics.lyrics != "") {
-		if (meta_lyrics.sync == true) {
-			chopset_lyrics(track, meta_lyrics.lyrics);
-		}
-		else{
-			set_lyrics(track, "", "", meta_lyrics.lyrics, "");
-		}
-		sync_or_unsync(meta_lyrics.sync);
-	return;
+		display_lyrics(track, meta_lyrics, generation);
+		return;
 	}
 
 	const char *artist;
@@ -1092,17 +1385,12 @@ void update_lyrics(void *ctx_ptr) {
 		if (stale()) return;
 
 		if (cached_lyrics.lyrics != "") {
-			if (cached_lyrics.sync == true) {
-				chopset_lyrics(track, cached_lyrics.lyrics);
-			}
-			else{
-				set_lyrics(track, "", "", cached_lyrics.lyrics, "");
-			}
-			sync_or_unsync(cached_lyrics.sync);
+			display_lyrics(track, cached_lyrics, generation);
 			return;
 		}
 	}
-	set_lyrics(track, "", "", _("Loading..."), "");
+	if (stale()) return;
+	set_lyrics(track, "", "", _("Loading..."), "", false, -1, generation, view_generation);
 
 //	 No lyrics in the tag or cache; try to get some and cache if succeeded.
 //	Search for lyrics on LRCLIB:
@@ -1111,14 +1399,7 @@ void update_lyrics(void *ctx_ptr) {
     	lrclib_lyrics = lrclib(string(title), string(artist), "");
     	if (stale()) return;
     	if (lrclib_lyrics.lyrics != "") {
-    		if (lrclib_lyrics.sync){
-    			chopset_lyrics(track, lrclib_lyrics.lyrics);
-
-	    	}
-		    else{
-		    	set_lyrics(track, "", "", lrclib_lyrics.lyrics, "");
-		    }
-	    	sync_or_unsync(lrclib_lyrics.sync);
+			display_lyrics(track, lrclib_lyrics, generation);
 	    	
 	    	if (deadbeef->conf_get_int("save_method", 0) == 0){
 	    		save_meta_data(track, lrclib_lyrics);
@@ -1132,7 +1413,7 @@ void update_lyrics(void *ctx_ptr) {
     }
 	if (stale()) return;
 //	If no lyrics founded in any site, show track info:
-	set_info(track);
+	set_info(track, generation, view_generation);
 }
 
 //---------------------------------------------------------------------

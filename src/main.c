@@ -145,9 +145,11 @@ static ddb_gtkui_widget_t *w_lyricbar_create(void) {
 	widget->base.widget  = construct_lyricbar();
 	widget->base.destroy = lyricbar_destroy;
 	widget->base.message = message_handler;
-	GList *children = gtk_container_get_children(GTK_CONTAINER(widget->base.widget));
 	gtkui_plugin->w_override_signals(widget->base.widget, widget);
-	g_signal_connect(children->data, "populate_popup", G_CALLBACK (_pop), children->data);
+	GtkWidget *text_view = lyricbar_get_text_view();
+	if (text_view) {
+		g_signal_connect(text_view, "populate_popup", G_CALLBACK (_pop), widget);
+	}
 
 	return (ddb_gtkui_widget_t*)widget;
 }

@@ -15,8 +15,11 @@
 
 #include <string>
 #include <vector>
+#include <atomic>
 
 using namespace std;
+
+extern std::atomic<bool> death_signal;
 
 struct id3v2_tag {
 	DB_id3v2_tag_t tag{};
@@ -31,6 +34,7 @@ struct parsed_lyrics{
 struct sync{
 	vector<string> synclyrics;
 	vector<double> position;
+	bool error = false;
 };
 
 struct sync_view{
@@ -63,6 +67,10 @@ string specialforplus(const char* text);
 string urlencode(const string &s);
 
 bool is_playing(DB_playItem_t *track);
+bool openlyrics_scroll_enabled();
+void refresh_scroll_mode();
+void refresh_scroll_mode_if_changed();
+void display_lyrics(DB_playItem_t *track, const parsed_lyrics &lyrics, unsigned update_generation);
 
 struct lyrics_update_ctx {
 	DB_playItem_t *track;
@@ -71,6 +79,9 @@ struct lyrics_update_ctx {
 
 unsigned next_lyrics_update_generation();
 bool is_current_lyrics_update(unsigned generation);
+bool is_listener_generation_current(unsigned generation);
+unsigned current_listener_generation();
+void cancel_all_lyrics_updates();
 
 void update_lyrics(void *ctx);
 
