@@ -97,6 +97,7 @@ bool openlyrics_setting_adjustment = false;
 static void build_openlyrics_buffer(int active_line, bool remeasure = true);
 static bool update_openlyrics_highlight(int active_line);
 static bool position_openlyrics_view();
+static bool update_openlyrics_padding();
 static void schedule_openlyrics_measure();
 static void cancel_openlyrics_ui_now(bool reset_adjustment = false);
 static void update_openlyrics_header();
@@ -236,6 +237,16 @@ static bool measure_openlyrics_buffer() {
 	return true;
 }
 
+// Vertical anchor for the focused lyric line, shared by the scroll position
+// and the blank-line padding. The pixel offset is OpenLyrics-only; legacy
+// mode keeps using the percentage alone.
+static int openlyrics_anchor_target(int viewport_height) {
+	int percent = deadbeef ? deadbeef->conf_get_int("lyricbar.vpostion", 50) : 50;
+	int offset = deadbeef ? deadbeef->conf_get_int("lyricbar.openlyrics_voffset", 0) : 0;
+	offset = std::max(-500, std::min(500, offset));
+	return std::max(0, viewport_height * percent / 100 + offset);
+}
+
 static bool openlyrics_set_position(double buffer_y) {
 	if (!lyricView || !lyricbar || !refBuffer || !std::isfinite(buffer_y)) {
 		return false;
@@ -264,8 +275,7 @@ static bool openlyrics_set_position(double buffer_y) {
 		return false;
 	}
 	double natural_upper = last_y + last_height + lyricView->get_bottom_margin();
-	int target = viewport_height *
-		(deadbeef ? deadbeef->conf_get_int("lyricbar.vpostion", 50) : 50) / 100;
+	int target = openlyrics_anchor_target(viewport_height);
 	double desired = buffer_y - target + openlyrics_view.manual_offset;
 	if (!std::isfinite(desired)) {
 		return false;
@@ -369,7 +379,7 @@ void refresh_openlyrics_animation() {
 	if (!openlyrics_active.load() || !lyricView || !lyricbar || !refBuffer) {
 		return;
 	}
-	if (!position_openlyrics_view()) {
+	if (!update_openlyrics_padding() || !position_openlyrics_view()) {
 		schedule_openlyrics_measure();
 	}
 }
@@ -385,8 +395,7 @@ static bool update_openlyrics_padding() {
 	if (viewport <= 0) {
 		return false;
 	}
-	int target = viewport *
-		(deadbeef ? deadbeef->conf_get_int("lyricbar.vpostion", 50) : 50) / 100;
+	int target = openlyrics_anchor_target(viewport);
 	int width = lyricView->get_allocation().get_width();
 	if (openlyrics_view.measured_y.size() != static_cast<size_t>(refBuffer->get_line_count()) ||
 		openlyrics_view.measured_height.size() != static_cast<size_t>(refBuffer->get_line_count())) {

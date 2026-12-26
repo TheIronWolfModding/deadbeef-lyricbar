@@ -42,6 +42,7 @@ GtkSpinButton	*Highlight_line;
 GtkCheckButton	*Check_bold;
 GtkCheckButton	*Check_openlyrics_scroll;
 GtkSpinButton	*Animation_speed;
+GtkSpinButton	*OpenLyrics_offset;
 GtkSpinButton	*Edge;
 GtkFontButton	*Font_choice;
 GtkSpinButton	*Title_font;
@@ -64,6 +65,7 @@ GtkLabel		*Lyrics_font_label;
 GtkLabel		*Lyrics_dir_label;
 GtkLabel		*Lyrics_format_label;
 GtkLabel		*Animation_speed_label;
+GtkLabel		*OpenLyrics_offset_label;
 GtkEntry		*Lyrics_dir_entry;
 GtkEntry		*Lyrics_format_entry;
 GtkButton		*Lyrics_dir_browse;
@@ -224,6 +226,12 @@ void	on_animation_speed_changed (GtkSpinButton *b) {
 	refresh_openlyrics_animation();
 }
 
+void	on_openlyrics_offset_changed (GtkSpinButton *b) {
+	int value = gtk_spin_button_get_value_as_int(b);
+	deadbeef->conf_set_int("lyricbar.openlyrics_voffset", value);
+	refresh_openlyrics_animation();
+}
+
 void	on_Cancel_clicked (GtkButton *b, gpointer user_data) {
 	gtk_window_close(GTK_WINDOW(user_data));
 }
@@ -257,6 +265,7 @@ void	on_Apply_clicked (GtkButton *b) {
 	deadbeef->conf_set_int("lyricbar.vpostion", gtk_spin_button_get_value (GTK_SPIN_BUTTON(Highlight_line)));
 	deadbeef->conf_set_int("lyricbar.border", gtk_spin_button_get_value (GTK_SPIN_BUTTON(Edge)));
 	deadbeef->conf_set_int("lyricbar.openlyrics_animation_speed", gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(Animation_speed)));
+	deadbeef->conf_set_int("lyricbar.openlyrics_voffset", gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(OpenLyrics_offset)));
 	deadbeef->conf_set_float("lyricbar.title.fontscale", gtk_spin_button_get_value (GTK_SPIN_BUTTON(Title_font))/100);
 	deadbeef->conf_set_float("lyricbar.artist.fontscale", gtk_spin_button_get_value (GTK_SPIN_BUTTON(Artist_font))/100);
 	deadbeef->conf_set_float("lyricbar.lyrics.fontscale", gtk_spin_button_get_value (GTK_SPIN_BUTTON(Lyrics_font))/100);
@@ -315,6 +324,7 @@ int on_button_config (GtkMenuItem *menuitem, gpointer user_data) {
 	Check_bold				= GTK_CHECK_BUTTON(gtk_builder_get_object(builder, "Check_bold"));
 	Check_openlyrics_scroll	= GTK_CHECK_BUTTON(gtk_builder_get_object(builder, "Check_openlyrics_scroll"));
 	Animation_speed		= GTK_SPIN_BUTTON(gtk_builder_get_object(builder, "Animation_speed"));
+	OpenLyrics_offset		= GTK_SPIN_BUTTON(gtk_builder_get_object(builder, "OpenLyrics_offset"));
 	Align_left 				= GTK_RADIO_BUTTON(gtk_builder_get_object(builder, "Align_left"));
 	Align_center 			= GTK_RADIO_BUTTON(gtk_builder_get_object(builder, "Align_center"));
 	Align_right 			= GTK_RADIO_BUTTON(gtk_builder_get_object(builder, "Align_right"));
@@ -338,6 +348,7 @@ int on_button_config (GtkMenuItem *menuitem, gpointer user_data) {
 	Lyrics_dir_label		= GTK_LABEL(gtk_builder_get_object(builder, "Lyrics_dir_label"));
 	Lyrics_format_label		= GTK_LABEL(gtk_builder_get_object(builder, "Lyrics_format_label"));
 	Animation_speed_label	= GTK_LABEL(gtk_builder_get_object(builder, "Animation_speed_label"));
+	OpenLyrics_offset_label	= GTK_LABEL(gtk_builder_get_object(builder, "OpenLyrics_offset_label"));
 	Lyrics_dir_entry		= GTK_ENTRY(gtk_builder_get_object(builder, "Lyrics_dir_entry"));
 	Lyrics_format_entry		= GTK_ENTRY(gtk_builder_get_object(builder, "Lyrics_format_entry"));
 	Lyrics_dir_browse		= GTK_BUTTON(gtk_builder_get_object(builder, "Lyrics_dir_browse"));
@@ -358,6 +369,7 @@ int on_button_config (GtkMenuItem *menuitem, gpointer user_data) {
 	gtk_label_set_label(Lyrics_dir_label, _("Lyrics folder: "));
 	gtk_label_set_label(Lyrics_format_label, _("File name format: "));
 	gtk_label_set_label(Animation_speed_label, _("Animation speed %: "));
+	gtk_label_set_label(OpenLyrics_offset_label, _("OpenLyrics offset (px): "));
 	
 	gtk_button_set_label(GTK_BUTTON(Check_bold), _("Bold"));
 	gtk_button_set_label(GTK_BUTTON(Check_openlyrics_scroll), _("OpenLyrics scroll mode"));
@@ -406,6 +418,7 @@ int on_button_config (GtkMenuItem *menuitem, gpointer user_data) {
 	gtk_spin_button_set_value(Highlight_line, deadbeef->conf_get_int("lyricbar.vpostion", 50));
 	gtk_spin_button_set_value(Edge, deadbeef->conf_get_int("lyricbar.border", 22));
 	gtk_spin_button_set_value(Animation_speed, deadbeef->conf_get_int("lyricbar.openlyrics_animation_speed", 100));
+	gtk_spin_button_set_value(OpenLyrics_offset, deadbeef->conf_get_int("lyricbar.openlyrics_voffset", 0));
 
 // Saved font scales (% of the panel font):
 	gtk_spin_button_set_value(Title_font, deadbeef->conf_get_float("lyricbar.title.fontscale", 1)*100);
@@ -432,6 +445,7 @@ int on_button_config (GtkMenuItem *menuitem, gpointer user_data) {
 		deadbeef->conf_get_int("lyricbar.openlyrics_scroll", 0) != 0);
 	g_signal_connect(Check_openlyrics_scroll, "toggled", G_CALLBACK(on_check_openlyrics_scroll_toggled), NULL);
 	g_signal_connect(Animation_speed, "value-changed", G_CALLBACK(on_animation_speed_changed), NULL);
+	g_signal_connect(OpenLyrics_offset, "value-changed", G_CALLBACK(on_openlyrics_offset_changed), NULL);
 
 // Saved value to radio buttons:
 	Align_int_value         = deadbeef->conf_get_int("lyricbar.lyrics.alignment", 1);
