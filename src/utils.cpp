@@ -4,6 +4,7 @@
 #include "sources/lrcspotify.h"
 #include "sources/lrclrclib.h"
 #include "ui.h"
+#include "lyrics_unescape.h"
 #include "gettext.h"
 
 #include <sys/stat.h>
@@ -29,6 +30,8 @@ using namespace std;
 //static const string lyrics_dir = (home_cache ? string(home_cache) : string(getenv("HOME")) + "/.cache") + "/deadbeef/lyrics/";
 
 
+// deadbeef connects plugins only during startup; disconnect/stop are shutdown
+// paths. Keep this flag terminal so no new lyric updates start after shutdown.
 std::atomic<bool> death_signal{false};
 std::atomic<unsigned> listener_generation{0};
 static std::atomic<unsigned> lyrics_update_generation{0};
@@ -147,7 +150,7 @@ struct sync bubbleSort(vector<double> arr, vector<string> text ,  int n)
 		errortext.push_back(_("Error with lyrics file or metadata"));
 		cout << "Error with lyrics file or metadata \n";
 		struct sync error = {errortext, nullposition};
-	error.error = true;
+		error.error = true;
 		return error;
 	}
 	else{
@@ -175,7 +178,7 @@ struct sync lyric2vector( string lyrics){
 	int squarebracket;
 	int repeats = 0; 
 	//If last character is a ] add an space to have same number of lyrics and positions.
-	if (lyrics.at(lyrics.length() - 1) == ']'){
+	if (!lyrics.empty() && lyrics.back() == ']'){
 		lyrics.push_back(' ');
 	}
 	if (lyrics.length() <= 3){
@@ -411,6 +414,9 @@ void chopset_lyrics(DB_playItem_t *track, string lyrics, unsigned generation){
 	if (death_signal.load() || listener_generation.load() != generation) {
 		return;
 	}
+	// Cancel OpenLyrics even if this legacy display exits before queuing a
+	// render. The idle rechecks the generation so it cannot cancel a newer view.
+	cancel_openlyrics_ui(generation);
 	lock_guard<mutex> lock(legacy_lyrics_mutex);
 	if (death_signal.load() || listener_generation.load() != generation) {
 		return;
@@ -635,7 +641,9 @@ static void start_openlyrics_unsynced(DB_playItem_t *track, const string &lyrics
 // display_mutex is held by the caller. The generation has already been
 // allocated and all older display/listener generations have been invalidated.
 static void display_lyrics_locked(DB_playItem_t *track, const parsed_lyrics &lyrics, unsigned generation, unsigned update_generation) {
-	cancel_openlyrics_ui(generation);
+	// OpenLyrics begin and the legacy render callbacks own cancellation. Do
+	// not queue another cancel here: with an OpenLyrics begin it could run
+	// afterward and undo the new view.
 	remember_current_lyrics(track, lyrics);
 	if (lyrics.sync) {
 		if (openlyrics_scroll_enabled()) {
@@ -1098,7 +1106,7 @@ struct parsed_lyrics get_lyrics_next_to_file(DB_playItem_t *track) {
 
 	// Files cached by earlier versions may contain JSON-escaped quotes from
 	// the downloader; unescape them so the display stays clean.
-	lyrics = replace_string(lyrics, "\\\"", "\"");
+	lyrics = lyrics_text::unescape_quotes(lyrics);
 
 	bool first_timestamped = false;
 	int total_lines = 1;
@@ -1147,7 +1155,7 @@ struct parsed_lyrics get_lyrics_from_metadata(DB_playItem_t *track) {
 	string string_lyrics = lyrics;
 	// Some providers return JSON-escaped quotes; unescape them so the
 	// display does not show a backslash in front of every quotation mark.
-	string_lyrics = replace_string(string_lyrics, "\\\"", "\"");
+	string_lyrics = lyrics_text::unescape_quotes(string_lyrics);
 	return {string_lyrics, syncedlyrics};
 }
 
@@ -1352,6 +1360,7 @@ void set_info(DB_playItem_t *track, unsigned update_generation, unsigned view_ge
 	}
 
 	set_lyrics(track, info, "",  "", "", false, -1, update_generation, view_generation);
+	sync_or_unsync(false, view_generation, update_generation);
 }
 
 //Main function:
@@ -1398,6 +1407,7 @@ void update_lyrics(void *ctx_ptr) {
 	}
 	if (stale()) return;
 	set_lyrics(track, "", "", _("Loading..."), "", false, -1, generation, view_generation);
+	sync_or_unsync(false, view_generation, generation);
 
 //	 No lyrics in the tag or cache; try to get some and cache if succeeded.
 //	Search for lyrics on LRCLIB:

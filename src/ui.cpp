@@ -88,9 +88,18 @@ struct OpenLyricsViewState {
 	int measure_attempts = 0;
 };
 
+struct OpenLyricsScrollSnapshot {
+	unsigned generation = 0;
+	double position = 0.0;
+	double duration = 0.0;
+};
+
 OpenLyricsViewState openlyrics_view;
 std::atomic<bool> openlyrics_active{false};
 bool openlyrics_setting_adjustment = false;
+std::mutex openlyrics_scroll_mutex;
+OpenLyricsScrollSnapshot openlyrics_scroll_latest;
+bool openlyrics_scroll_idle_pending = false;
 
 }
 
@@ -102,6 +111,7 @@ static void schedule_openlyrics_measure();
 static void cancel_openlyrics_ui_now(bool reset_adjustment = false);
 static void update_openlyrics_header();
 static void on_openlyrics_adjustment_changed(GtkAdjustment *adjustment, gpointer data);
+static void drain_openlyrics_scroll_update();
 static guint sizes_source = 0;
 static unsigned sizes_generation = 0;
 static unsigned legacy_view_generation = 0;
@@ -790,25 +800,59 @@ void set_openlyrics_unsynced(const string &title, const string &artist,
 	});
 }
 
+// Keep the 5 ms listener, but coalesce snapshots on the GTK side. The worker
+// stores only the latest value and queues at most one idle at a time.
 void update_openlyrics_scroll(unsigned generation, double position, double duration) {
-	run_on_main_thread([generation, position, duration]() {
-		if (!is_listener_generation_current(generation) || !openlyrics_active.load() ||
-			openlyrics_view.generation != generation) {
+	bool queue_idle = false;
+	{
+		std::lock_guard<std::mutex> lock(openlyrics_scroll_mutex);
+		if (!is_listener_generation_current(generation) ||
+			generation < openlyrics_scroll_latest.generation) {
 			return;
 		}
-		double safe_position = std::isfinite(position) ? position : 0.0;
-		double safe_duration = std::isfinite(duration) && duration > 0.0 ? duration : 0.0;
-		if (openlyrics_view.have_playback &&
-			std::abs(safe_position - openlyrics_view.position) > 1.5) {
-			openlyrics_view.manual_offset = 0.0;
+		openlyrics_scroll_latest.generation = generation;
+		openlyrics_scroll_latest.position = position;
+		openlyrics_scroll_latest.duration = duration;
+		if (!openlyrics_scroll_idle_pending) {
+			openlyrics_scroll_idle_pending = true;
+			queue_idle = true;
 		}
-		openlyrics_view.position = safe_position;
-		openlyrics_view.duration = safe_duration;
-		openlyrics_view.have_playback = true;
-		if (!position_openlyrics_view()) {
-			schedule_openlyrics_measure();
+	}
+	if (queue_idle) {
+		run_on_main_thread([] { drain_openlyrics_scroll_update(); });
+	}
+}
+
+static void drain_openlyrics_scroll_update() {
+	OpenLyricsScrollSnapshot snapshot;
+	{
+		std::lock_guard<std::mutex> lock(openlyrics_scroll_mutex);
+		if (!openlyrics_scroll_idle_pending) {
+			return;
 		}
-	});
+		snapshot = openlyrics_scroll_latest;
+		openlyrics_scroll_idle_pending = false;
+	}
+
+	const unsigned generation = snapshot.generation;
+	const double position = snapshot.position;
+	const double duration = snapshot.duration;
+	if (!is_listener_generation_current(generation) || !openlyrics_active.load() ||
+		openlyrics_view.generation != generation) {
+		return;
+	}
+	double safe_position = std::isfinite(position) ? position : 0.0;
+	double safe_duration = std::isfinite(duration) && duration > 0.0 ? duration : 0.0;
+	if (openlyrics_view.have_playback &&
+		std::abs(safe_position - openlyrics_view.position) > 1.5) {
+		openlyrics_view.manual_offset = 0.0;
+	}
+	openlyrics_view.position = safe_position;
+	openlyrics_view.duration = safe_duration;
+	openlyrics_view.have_playback = true;
+	if (!position_openlyrics_view()) {
+		schedule_openlyrics_measure();
+	}
 }
 
 void cancel_openlyrics_ui(unsigned generation) {
@@ -937,7 +981,13 @@ void request_sizelines(DB_playItem_t *track, string lyrics, unsigned generation)
 	auto track_ref = retain_track(track);
 	run_on_main_thread([track_ref, lyrics, generation]{
 		DB_playItem_t *track = track_ref.get();
-		if (!track || !is_listener_generation_current(generation) || !is_playing(track)) {
+		if (!track || !is_listener_generation_current(generation)) {
+			return;
+		}
+		// This legacy display replaces OpenLyrics even if playback has stopped
+		// or the widgets are not ready. Stale callbacks return above instead.
+		cancel_openlyrics_ui_now();
+		if (!is_playing(track)) {
 			return;
 		}
 		if (!lyricView || !lyricbar || !refBuffer) {
@@ -956,13 +1006,15 @@ void request_sizelines(DB_playItem_t *track, string lyrics, unsigned generation)
 
 // Fills the lyrics text buffer. Must run on the GTK main thread.
 static void apply_lyrics(DB_playItem_t *track, string past, string present, string future, string padding, bool synced, int presentpos) {
+	// Cancel OpenLyrics in this same main-thread transition as the legacy
+	// render, including when playback has stopped and rendering is skipped.
+	cancel_openlyrics_ui_now();
 	if (!refBuffer) {
 		return;
 	}
 	if (!is_playing(track)) {
 		return;
 	}
-	cancel_openlyrics_ui_now();
 	string artist, title;
 	deadbeef->pl_lock();
 	artist = deadbeef->pl_find_meta(track, "artist") ?: _("Unknown Artist");
@@ -995,7 +1047,7 @@ static void apply_lyrics(DB_playItem_t *track, string past, string present, stri
 
 void set_lyrics(DB_playItem_t *track, string past, string present, string future, string padding, bool synced, int presentpos, unsigned update_generation, unsigned view_generation) {
 	if (!view_generation) {
-		view_generation = current_listener_generation();
+		return; // Renderers must use an explicit listener generation.
 	}
 	auto track_ref = retain_track(track);
 	run_on_main_thread([track_ref, past, present, future, padding, synced, presentpos, update_generation, view_generation] {
@@ -1008,11 +1060,6 @@ void set_lyrics(DB_playItem_t *track, string past, string present, string future
 		legacy_view_generation = view_generation;
 		apply_lyrics(track, past, present, future, padding, synced, presentpos);
 	});
-	if (!synced) {
-		// Use the listener token captured for this exact buffer update. The
-		// update_generation belongs to the loader and is not interchangeable.
-		sync_or_unsync(false, view_generation, update_generation);
-	}
 }
 
 // To have scroll bars or not when lyrics are synced or not.

@@ -395,7 +395,7 @@
           <placeholder/>
         </child>
         <child>
-          <!-- n-columns=6 n-rows=16 -->
+          <!-- n-columns=6 n-rows=17 -->
           <object class="GtkGrid" id="GTKGrid">
             <property name="visible">True</property>
             <property name="can-focus">False</property>

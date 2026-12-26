@@ -43,7 +43,7 @@ lyricbar: resource.h config_dialog.o lrclrclib.o lrcmusic163.o megalobiz.o azlyr
 lrcspotify.o: src/sources/lrcspotify.cpp src/sources/lrcspotify.h
 	$(CXX) src/sources/lrcspotify.cpp -c $(LIBFLAGS) $(CXXFLAGS) -lcurl
 	
-lrclrclib.o: src/sources/lrclrclib.cpp src/sources/lrclrclib.h
+lrclrclib.o: src/sources/lrclrclib.cpp src/sources/lrclrclib.h src/lyrics_unescape.h
 	$(CXX) src/sources/lrclrclib.cpp -c $(LIBFLAGS) $(CXXFLAGS) -lcurl
 	
 lrcmusic163.o: src/sources/lrcmusic163.cpp src/sources/lrcmusic163.h
@@ -61,7 +61,7 @@ rclyricsband.o: src/sources/rclyricsband.cpp src/sources/rclyricsband.h
 ui.o: src/ui.cpp src/ui.h
 	$(CXX) src/ui.cpp -c $(LIBFLAGS) $(CXXFLAGS)
 
-utils.o: src/utils.cpp src/utils.h
+utils.o: src/utils.cpp src/utils.h src/lyrics_unescape.h
 	$(CXX) src/utils.cpp -c $(LIBFLAGS) $(CXXFLAGS)
 
 config_dialog.o: src/config_dialog.cpp src/resources.h
@@ -85,3 +85,7 @@ install:
 
 clean:
 	rm -f *.o *.so locales/*/*/*.mo
+
+.PHONY: test
+test:
+	bash tests/run_tests.sh
