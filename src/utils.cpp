@@ -1096,6 +1096,10 @@ struct parsed_lyrics get_lyrics_next_to_file(DB_playItem_t *track) {
 		return {"", false};
 	}
 
+	// Files cached by earlier versions may contain JSON-escaped quotes from
+	// the downloader; unescape them so the display stays clean.
+	lyrics = replace_string(lyrics, "\\\"", "\"");
+
 	bool first_timestamped = false;
 	int total_lines = 1;
 	int timestamped_lines = 1;
@@ -1141,6 +1145,9 @@ struct parsed_lyrics get_lyrics_from_metadata(DB_playItem_t *track) {
 	}
 	deadbeef->pl_unlock();
 	string string_lyrics = lyrics;
+	// Some providers return JSON-escaped quotes; unescape them so the
+	// display does not show a backslash in front of every quotation mark.
+	string_lyrics = replace_string(string_lyrics, "\\\"", "\"");
 	return {string_lyrics, syncedlyrics};
 }
 

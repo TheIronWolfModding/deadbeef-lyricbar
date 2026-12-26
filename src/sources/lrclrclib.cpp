@@ -99,6 +99,7 @@ struct parsed_lyrics lrclib_lyrics_downloader(string trackid) {
 			end_pos = lyrics_split[1].find("\"}");        // syncedLyrics was the last field
 		}
 		string_lyrics = replace_string(lyrics_split[1].substr(0, end_pos), "\\n", "\n");
+		string_lyrics = replace_string(string_lyrics, "\\\"", "\"");
 		//string_lyrics = replace_string(lyrics_split[1], "\\n", "\n");
 		//string_lyrics = string_lyrics.substr(0, string_lyrics.size()-2);
 		//string_lyrics = replace_string(string_lyrics, "\",\"lyricsfile\":nul", "");
@@ -110,6 +111,7 @@ struct parsed_lyrics lrclib_lyrics_downloader(string trackid) {
         if (lyrics_split.size() > 1){
             string_lyrics = lyrics_split[1].substr(0, lyrics_split[1].size()-22);
             string_lyrics = replace_string(string_lyrics, "\\n", "\n");
+            string_lyrics = replace_string(string_lyrics, "\\\"", "\"");
             string_lyrics = replace_string(string_lyrics, "\",\"syncedLyrics\":n", "");
         }
     }
